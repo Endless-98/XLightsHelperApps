@@ -1,0 +1,34 @@
+# Python virtual environment
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# VS Code specific files
+.vscode/
+*.code-workspace
+
+# xLights sequence files (keep input .xsq under version control, exclude outputs)
+# Exclude output/scaled .xsq files to avoid duplicates
+*_Scaled_*.xsq
+*_Final_*.xsq
+
+# Temporary files and logs
+*.log
+*.tmp
+*.bak
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Python build artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+
+# Editor backups
+*~
+.#*
