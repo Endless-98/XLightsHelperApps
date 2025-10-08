@@ -8,17 +8,60 @@ def parse_xsq(file_path):
     data = xmltodict.parse(xml_content)
     return data, xml_content
 
+def get_used_palettes(data):
+    used_palettes = set()
+    element_effects = data['xsequence'].get('ElementEffects', {})
+    for element in element_effects.get('Element', []):
+        effect_layers = element.get('EffectLayer')
+        if effect_layers is not None:
+            if isinstance(effect_layers, list):
+                for layer in effect_layers:
+                    if isinstance(layer, dict):
+                        effects = layer.get('Effect', [])
+                        for effect in effects:
+                            if isinstance(effect, dict):
+                                palette_index = effect.get('@palette')
+                                if palette_index:
+                                    try:
+                                        used_palettes.add(int(palette_index))
+                                    except ValueError:
+                                        pass
+            elif isinstance(effect_layers, dict):
+                effects = effect_layers.get('Effect', [])
+                for effect in effects:
+                    if isinstance(effect, dict):
+                        palette_index = effect.get('@palette')
+                        if palette_index:
+                            try:
+                                used_palettes.add(int(palette_index))
+                            except ValueError:
+                                pass
+    return used_palettes
+
 def extract_colors(data):
     color_palettes = data['xsequence'].get('ColorPalettes', {})
+    palette_list = color_palettes.get('ColorPalette', [])
+    used_palettes = get_used_palettes(data)
     colors = set()
-    for palette in color_palettes.get('ColorPalette', []):
-        if isinstance(palette, str):
-            pairs = palette.split(',')
-            for pair in pairs:
-                if '=' in pair:
-                    key, value = pair.split('=', 1)
-                    if value.startswith('#'):
-                        colors.add(value)
+    for index in used_palettes:
+        if 1 <= index <= len(palette_list):
+            palette = palette_list[index - 1]
+            if isinstance(palette, str):
+                # Parse the palette string into a dict of key-value pairs
+                palette_dict = {}
+                pairs = palette.split(',')
+                for pair in pairs:
+                    if '=' in pair:
+                        key, value = pair.split('=', 1)
+                        palette_dict[key] = value
+                # Extract active colors (where C_CHECKBOX_PaletteN=1)
+                for n in range(1, 9):  # xLights palettes have up to 8 colors
+                    checkbox_key = f'C_CHECKBOX_Palette{n}'
+                    color_key = f'C_BUTTON_Palette{n}'
+                    if palette_dict.get(checkbox_key) == '1' and color_key in palette_dict:
+                        color_value = palette_dict[color_key]
+                        if color_value.startswith('#'):
+                            colors.add(color_value)
     return sorted(colors)
 
 def replace_colors(xml_content, replacements):
@@ -48,9 +91,9 @@ def get_text_color(bg_color):
 def main():
     root = tk.Tk()
     root.title("xLights Color Remapper")
-    root.geometry("700x400")  # Increased width for button text
+    root.geometry("500x500")  # Increased height to 500 pixels
 
-    # Variables
+    # Initial file selection
     input_file_var = tk.StringVar(value="")
     data_var = None
     xml_content_var = None
@@ -58,38 +101,28 @@ def main():
     replacements = {}
     replacement_labels = {}
     replacement_entries = {}
-    main_frame = None
-    canvas = None
-    scroll = None
-    inner = None
-    btn_save = None
 
-    # Bottom buttons frame (initially with only Select File)
-    button_frame = tk.Frame(root)
-    button_frame.pack(pady=10)
+    # Main frame: Combined list in a scrollable canvas
+    main_frame = tk.Frame(root)
+    main_frame.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+    tk.Label(main_frame, text="Color Mappings (Original -> Replacement)").pack()
+
+    scroll = tk.Scrollbar(main_frame)
+    canvas = tk.Canvas(main_frame, yscrollcommand=scroll.set, width=500, height=300)
+    scroll.pack(side=tk.RIGHT, fill=tk.Y)
+    canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    scroll.config(command=canvas.yview)
+    inner = tk.Frame(canvas)
+    canvas.create_window((0, 0), window=inner, anchor=tk.NW)
 
     def load_file():
-        nonlocal data_var, xml_content_var, original_colors_var, main_frame, canvas, scroll, inner, btn_save
+        nonlocal data_var, xml_content_var, original_colors_var
         input_file = filedialog.askopenfilename(title="Select .xsq File", filetypes=[("xLights Sequence", "*.xsq")])
         if not input_file:
             return
         input_file_var.set(input_file)
         data_var, xml_content_var = parse_xsq(input_file)
         original_colors_var = extract_colors(data_var)
-
-        # Create main frame if not exists
-        if main_frame is None:
-            main_frame = tk.Frame(root)
-            main_frame.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
-            tk.Label(main_frame, text="Color Mappings (Original -> Replacement)").pack()
-
-            scroll = tk.Scrollbar(main_frame)
-            canvas = tk.Canvas(main_frame, yscrollcommand=scroll.set, width=500, height=300)
-            scroll.pack(side=tk.RIGHT, fill=tk.Y)
-            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-            scroll.config(command=canvas.yview)
-            inner = tk.Frame(canvas)
-            canvas.create_window((0, 0), window=inner, anchor=tk.NW)
 
         # Clear existing canvas content
         for widget in inner.winfo_children():
@@ -160,24 +193,42 @@ def main():
 
         inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
 
-        # Add Save button if not exists
-        if btn_save is None:
-            def write_new_file():
-                if not xml_content_var:
-                    messagebox.showerror("No File", "No file loaded.")
-                    return
-                new_xml = replace_colors(xml_content_var, replacements)
-                output_file = filedialog.asksaveasfilename(title="Save Remapped .xsq", defaultextension=".xsq", filetypes=[("xLights Sequence", "*.xsq")])
-                if output_file:
-                    with open(output_file, 'w') as f:
-                        f.write(new_xml)
-                    messagebox.showinfo("Success", f"Modified file saved to {output_file}")
+    # Bottom buttons frame (initially with only Select File)
+    button_frame = tk.Frame(root)
+    button_frame.pack(pady=10)
 
-            btn_save = tk.Button(button_frame, text="Save Remapped File", command=write_new_file, width=25)
+    btn_select = tk.Button(button_frame, text="Select File", command=load_file, width=20, height=2)
+    btn_select.pack(expand=True)
+
+    def write_new_file():
+        if not xml_content_var:
+            messagebox.showerror("No File", "No file loaded.")
+            return
+        new_xml = replace_colors(xml_content_var, replacements)
+        output_file = filedialog.asksaveasfilename(title="Save Remapped .xsq", defaultextension=".xsq", filetypes=[("xLights Sequence", "*.xsq")])
+        if output_file:
+            with open(output_file, 'w') as f:
+                f.write(new_xml)
+            messagebox.showinfo("Success", f"Modified file saved to {output_file}")
+
+    btn_save = None
+    def add_save_button():
+        nonlocal btn_save
+        if btn_save is None:
+            btn_save = tk.Button(button_frame, text="Save Remapped File", command=write_new_file, width=25, height=2)
             btn_save.pack(side=tk.LEFT, padx=10)
 
-    btn_select = tk.Button(button_frame, text="Select File", command=load_file, width=15)
-    btn_select.pack(side=tk.LEFT, padx=10)
+    load_file()  # Initial load
+    if data_var:  # If file loaded successfully, add Save button
+        add_save_button()
+
+    # Bind mouse wheel scrolling
+    def on_mouse_wheel(event):
+        canvas.yview_scroll(int(-1*(event.delta/120)), "units")
+
+    root.bind_all("<MouseWheel>", on_mouse_wheel)
+    root.bind_all("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
+    root.bind_all("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
 
     root.mainloop()
 
