@@ -5,23 +5,45 @@ def scale_sequence(input_file, output_file, scale_factor=1.094118):
     with open(input_file, 'r') as f:
         data = xmltodict.parse(f.read())
 
-    # Scale sequence length
-    seq_length = int(data['xsequence']['sequenceLength'])
-    data['xsequence']['sequenceLength'] = str(int(seq_length * scale_factor))
+    # Scale sequence duration (convert seconds to milliseconds for consistency)
+    seq_duration = float(data['xsequence']['head']['sequenceDuration']) * 1000  # Convert to ms
+    data['xsequence']['head']['sequenceDuration'] = str(float(seq_duration * scale_factor) / 1000)  # Back to seconds
 
-    # Scale all effect start times and durations
-    for model in data['xsequence'].get('models', []):
-        for layer in model.get('layers', [{}]):
-            for effect in layer.get('effects', {}).get('effect', []):
-                if isinstance(effect, dict):
-                    start = int(effect.get('@startTime', 0))
-                    duration = int(effect.get('@duration', 0))
-                    effect['@startTime'] = str(int(start * scale_factor))
-                    effect['@duration'] = str(int(duration * scale_factor))
+    # Counter for modified effects
+    num_effects_modified = 0
+
+    # Scale effects under ElementEffects
+    element_effects = data['xsequence'].get('ElementEffects', {})
+    for element in element_effects.get('Element', []):
+        effect_layers = element.get('EffectLayer')
+        if effect_layers is not None:  # Check if EffectLayer exists
+            if isinstance(effect_layers, list):
+                for layer in effect_layers:
+                    if isinstance(layer, dict):
+                        effects = layer.get('Effect', [])
+                        for effect in effects:
+                            if isinstance(effect, dict):
+                                start = float(effect.get('@startTime', 0))
+                                end = float(effect.get('@endTime', 0))
+                                effect['@startTime'] = str(float(start * scale_factor))
+                                effect['@endTime'] = str(float(end * scale_factor))
+                                num_effects_modified += 1
+            elif isinstance(effect_layers, dict):  # Handle single EffectLayer
+                effects = effect_layers.get('Effect', [])
+                for effect in effects:
+                    if isinstance(effect, dict):
+                        start = float(effect.get('@startTime', 0))
+                        end = float(effect.get('@endTime', 0))
+                        effect['@startTime'] = str(float(start * scale_factor))
+                        effect['@endTime'] = str(float(end * scale_factor))
+                        num_effects_modified += 1
+
+    # Print tally of modified effects
+    print(f'Number of effects modified: {num_effects_modified}')
 
     # Write to output file
     with open(output_file, 'w') as f:
         f.write(xmltodict.unparse(data, pretty=True))
 
 # Usage: Adjust paths to your xLights show folder
-scale_sequence('Sequence_85BPM.xsq', 'Sequence_Scaled_85BPM.xsq', scale_factor=1.094118)
+scale_sequence('Even Better Christmas.xsq', 'Even Better Christmas - Scaled.xsq', scale_factor=1.094118)
