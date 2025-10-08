@@ -26,85 +26,158 @@ def replace_colors(xml_content, replacements):
         xml_content = xml_content.replace(old_color, new_color)
     return xml_content
 
+def is_valid_hex(color):
+    if len(color) != 7 or not color.startswith('#'):
+        return False
+    try:
+        int(color[1:], 16)
+        return True
+    except ValueError:
+        return False
+
+def get_text_color(bg_color):
+    # Convert hex to RGB
+    r = int(bg_color[1:3], 16)
+    g = int(bg_color[3:5], 16)
+    b = int(bg_color[5:7], 16)
+    # Calculate luminance
+    luminance = (0.299 * r + 0.587 * g + 0.114 * b)
+    # Return white if dark, black if light
+    return "#FFFFFF" if luminance < 128 else "#000000"
+
 def main():
     root = tk.Tk()
     root.title("xLights Color Remapper")
     root.geometry("700x400")  # Increased width for button text
 
-    # File selection
-    input_file = filedialog.askopenfilename(title="Select .xsq File", filetypes=[("xLights Sequence", "*.xsq")])
-    if not input_file:
-        root.destroy()
-        return
-
-    data, xml_content = parse_xsq(input_file)
-    original_colors = extract_colors(data)
-
-    # Left side: Original colors with colored rectangles
-    left_frame = tk.Frame(root)
-    left_frame.pack(side=tk.LEFT, padx=10, pady=10, fill=tk.Y)
-    tk.Label(left_frame, text="Original Colors").pack()
-    original_scroll = tk.Scrollbar(left_frame)
-    original_canvas = tk.Canvas(left_frame, yscrollcommand=original_scroll.set, width=200, height=300)
-    original_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-    original_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    original_scroll.config(command=original_canvas.yview)
-    original_inner = tk.Frame(original_canvas)
-    original_canvas.create_window((0, 0), window=original_inner, anchor=tk.NW)
-
-    for color in original_colors:
-        frame = tk.Frame(original_inner)
-        frame.pack(pady=2)
-        color_rect = tk.Label(frame, bg=color, width=3, height=1)
-        color_rect.pack(side=tk.LEFT, padx=2)
-        tk.Label(frame, text=color).pack(side=tk.LEFT)
-
-    original_inner.bind("<Configure>", lambda e: original_canvas.configure(scrollregion=original_canvas.bbox("all")))
-
-    # Right side: Replacement color pickers
-    right_frame = tk.Frame(root)
-    right_frame.pack(side=tk.RIGHT, padx=10, pady=10, fill=tk.Y)
-    tk.Label(right_frame, text="Replacement Colors").pack()
-    replacement_scroll = tk.Scrollbar(right_frame)
-    replacement_canvas = tk.Canvas(right_frame, yscrollcommand=replacement_scroll.set, width=200, height=300)
-    replacement_scroll.pack(side=tk.RIGHT, fill=tk.Y)
-    replacement_canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-    replacement_scroll.config(command=replacement_canvas.yview)
-    replacement_inner = tk.Frame(replacement_canvas)
-    replacement_canvas.create_window((0, 0), window=replacement_inner, anchor=tk.NW)
-
+    # Variables
+    input_file_var = tk.StringVar(value="")
+    data_var = None
+    xml_content_var = None
+    original_colors_var = []
     replacements = {}
     replacement_labels = {}
-    for color in original_colors:
-        frame = tk.Frame(replacement_inner)
-        frame.pack(pady=2)
-        label = tk.Label(frame, text=color, bg=color, width=10)
-        label.pack(side=tk.LEFT)
-        replacement_labels[color] = label
-        replacements[color] = color  # Initial replacement is the same
+    replacement_entries = {}
+    main_frame = None
+    canvas = None
+    scroll = None
+    inner = None
+    btn_save = None
 
-        def pick_replacement(c=color):
-            new_color = colorchooser.askcolor(title=f"Replace {c}", initialcolor=c)[1]
-            if new_color:
-                replacements[c] = new_color
-                replacement_labels[c].config(bg=new_color, text=new_color)
+    # Bottom buttons frame (initially with only Select File)
+    button_frame = tk.Frame(root)
+    button_frame.pack(pady=10)
 
-        btn = tk.Button(frame, text="Pick", command=pick_replacement)
-        btn.pack(side=tk.LEFT)
+    def load_file():
+        nonlocal data_var, xml_content_var, original_colors_var, main_frame, canvas, scroll, inner, btn_save
+        input_file = filedialog.askopenfilename(title="Select .xsq File", filetypes=[("xLights Sequence", "*.xsq")])
+        if not input_file:
+            return
+        input_file_var.set(input_file)
+        data_var, xml_content_var = parse_xsq(input_file)
+        original_colors_var = extract_colors(data_var)
 
-    replacement_inner.bind("<Configure>", lambda e: replacement_canvas.configure(scrollregion=replacement_canvas.bbox("all")))
+        # Create main frame if not exists
+        if main_frame is None:
+            main_frame = tk.Frame(root)
+            main_frame.pack(padx=10, pady=10, fill=tk.BOTH, expand=True)
+            tk.Label(main_frame, text="Color Mappings (Original -> Replacement)").pack()
 
-    # Button to write new file
-    def write_new_file():
-        new_xml = replace_colors(xml_content, replacements)
-        output_file = filedialog.asksaveasfilename(title="Save Remapped .xsq", defaultextension=".xsq", filetypes=[("xLights Sequence", "*.xsq")])
-        if output_file:
-            with open(output_file, 'w') as f:
-                f.write(new_xml)
-            messagebox.showinfo("Success", f"Modified file saved to {output_file}")
+            scroll = tk.Scrollbar(main_frame)
+            canvas = tk.Canvas(main_frame, yscrollcommand=scroll.set, width=500, height=300)
+            scroll.pack(side=tk.RIGHT, fill=tk.Y)
+            canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+            scroll.config(command=canvas.yview)
+            inner = tk.Frame(canvas)
+            canvas.create_window((0, 0), window=inner, anchor=tk.NW)
 
-    btn_save = tk.Button(root, text="Write New File with Replacements", command=write_new_file)
-    btn_save.pack(pady=20)
+        # Clear existing canvas content
+        for widget in inner.winfo_children():
+            widget.destroy()
+
+        # Repopulate the canvas
+        replacements.clear()
+        replacement_labels.clear()
+        replacement_entries.clear()
+        for color in original_colors_var:
+            frame = tk.Frame(inner)
+            frame.pack(pady=2, anchor=tk.W)
+
+            # Original color with background and text contrast
+            orig_label = tk.Label(frame, text=color, bg=color, fg=get_text_color(color), width=10)
+            orig_label.pack(side=tk.LEFT, padx=5)
+
+            # Arrow for mapping
+            tk.Label(frame, text="->").pack(side=tk.LEFT, padx=5)
+
+            # Replacement label (initially same as original)
+            label = tk.Label(frame, text=color, bg=color, fg=get_text_color(color), width=10)
+            label.pack(side=tk.LEFT, padx=5)
+            replacement_labels[color] = label
+            replacements[color] = color  # Initial replacement is the same
+
+            # Editable hex entry
+            entry = tk.Entry(frame, width=10)
+            entry.insert(0, color)
+            entry.pack(side=tk.LEFT, padx=2)
+            replacement_entries[color] = entry
+
+            def update_from_entry(c=color):
+                new_color = replacement_entries[c].get().strip().upper()
+                if is_valid_hex(new_color):
+                    replacements[c] = new_color
+                    text_color = get_text_color(new_color)
+                    replacement_labels[c].config(bg=new_color, fg=text_color, text=new_color)
+                else:
+                    messagebox.showerror("Invalid Color", f"{new_color} is not a valid hex color (e.g., #FF0000)")
+
+            entry.bind("<Return>", lambda e, c=color: update_from_entry(c))
+            entry.bind("<FocusOut>", lambda e, c=color: update_from_entry(c))
+
+            def paste_overwrite(event, c=color):
+                entry = replacement_entries[c]
+                try:
+                    entry.delete("sel.first", "sel.last")
+                except tk.TclError:
+                    pass  # No selection
+                entry.insert("insert", root.clipboard_get())
+                return "break"  # Prevent default paste
+
+            entry.bind("<Control-v>", lambda e, c=color: paste_overwrite(e, c))
+
+            # Pick button
+            def pick_replacement(c=color):
+                new_color = colorchooser.askcolor(title=f"Replace {c}", initialcolor=c)[1]
+                if new_color:
+                    replacements[c] = new_color.upper()
+                    text_color = get_text_color(new_color)
+                    replacement_labels[c].config(bg=new_color, fg=text_color, text=new_color)
+                    replacement_entries[c].delete(0, tk.END)
+                    replacement_entries[c].insert(0, new_color)
+
+            btn = tk.Button(frame, text="Pick", command=pick_replacement)
+            btn.pack(side=tk.LEFT)
+
+        inner.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+
+        # Add Save button if not exists
+        if btn_save is None:
+            def write_new_file():
+                if not xml_content_var:
+                    messagebox.showerror("No File", "No file loaded.")
+                    return
+                new_xml = replace_colors(xml_content_var, replacements)
+                output_file = filedialog.asksaveasfilename(title="Save Remapped .xsq", defaultextension=".xsq", filetypes=[("xLights Sequence", "*.xsq")])
+                if output_file:
+                    with open(output_file, 'w') as f:
+                        f.write(new_xml)
+                    messagebox.showinfo("Success", f"Modified file saved to {output_file}")
+
+            btn_save = tk.Button(button_frame, text="Save Remapped File", command=write_new_file, width=25)
+            btn_save.pack(side=tk.LEFT, padx=10)
+
+    btn_select = tk.Button(button_frame, text="Select File", command=load_file, width=15)
+    btn_select.pack(side=tk.LEFT, padx=10)
 
     root.mainloop()
 
